@@ -1,36 +1,54 @@
-# Your Pro Forma Sucks – Extended Templates
+# Your Pro Forma Sucks
 
-This repository contains extended template definitions and simple financial
-models for the **Your Pro Forma Sucks** project.  The goal of these
-templates is to provide bank‑ready assumptions and computations across a
-range of sectors, starting with **utility‑scale solar** and **professional
-services/consulting**.  Each template includes a JSON schema describing
-inputs, plus a Python model that performs basic cash‑flow analysis.
+This repository contains the YourProformaSucks MVP: a FastAPI service that
+generates simple financial projections, stores them per authenticated user,
+exports XLSX/PDF files, and returns an AI critique. It also includes extended
+template definitions and financial models for **utility-scale solar** and
+**professional services/consulting**.
 
-## Directory Structure
+## Run the application
+
+```bash
+python3 -m venv venv
+source venv/bin/activate
+pip install -r requirements.txt
+uvicorn app:app --host 0.0.0.0 --port 8000
+```
+
+Copy `.env.example` to `.env` if you want to supply `GEMINI_API_KEY`. Without
+that key, `/roast` returns a canned mock critique.
+
+## Tests and local checks
+
+```bash
+pip install -r requirements.txt -r requirements-dev.txt
+ruff check .
+python -m compileall -q .
+PYTHONPATH=. pytest tests/ -v --tb=short
+pip-audit -r requirements.txt
+```
+
+## Directory structure
 
 ```
-your_proforma_sucks/
-├── schemas/
-│   └── v1/
-│       ├── solar.json          # Schema for solar PV projects
-│       └── consulting.json     # Schema for consulting firms
-└── server/
-    └── models/
-        ├── solar_model.py      # Solar financial model
-        └── consulting_model.py # Consulting financial model
+app.py, agent.py, database.py     # FastAPI MVP
+templates/                        # Marketing, auth, and dashboard pages
+schemas/v1/                       # JSON assumption schemas
+server/models/                    # Solar and consulting financial models
+your_proforma_sucks/              # Original packaged copies of the templates
+tests/                            # Automated tests
 ```
 
 ### `schemas/v1/solar.json`
 
-This JSON Schema defines all the inputs required to model a utility‑scale
-photovoltaic project.  Key sections include:
+This JSON Schema defines all the inputs required to model a utility-scale
+photovoltaic project. Key sections include:
 
 - **Site**: AC/DC capacity, DC/AC ratio and performance ratio.
 - **Resource**: Capacity factor and degradation rate.
-- **CapEx**: Cost breakdown for modules, inverters, balance‑of‑system,
+- **CapEx**: Cost breakdown for modules, inverters, balance-of-system,
   interconnection, land and development, plus contingency.
-- **OpEx**: Fixed O&M ($/kW‑yr), insurance and land lease.
+- **OpEx**: Fixed O&M ($/kW-yr), insurance and land lease.
 - **Revenues**: PPA price and escalator, merchant share and merchant price.
 - **Financing**: Debt fraction, interest, tenor and equity return target.
 - **Tax**: Corporate tax rate, MACRS class and ITC percentage.
@@ -44,7 +62,7 @@ sections:
 - **Staffing**: Headcount, billing rate, salary, utilization and realization
   for partners, managers and analysts.
 - **Revenue Mix**: Split between retainer and project work.
-- **Overhead**: Non‑labour operating costs (rent, software, marketing,
+- **Overhead**: Non-labour operating costs (rent, software, marketing,
   travel, admin salaries).
 - **Working Capital**: Days for work in process, accounts receivable and
   accounts payable.
@@ -63,9 +81,10 @@ Contains a dataclass (`SolarInputs`) representing solar assumptions and a
    escalation.
 3. Estimates fixed O&M costs.
 4. Computes total CapEx, applies ITC and calculates debt/equity split.
-5. Builds a simplified cash‑flow table including debt amortization, tax and
-   depreciation and returns the equity IRR using NumPy’s internal IRR
-   function.
+5. Builds a simplified cash-flow table including debt amortization, tax and
+   depreciation and returns the equity IRR using `numpy_financial.irr`.
+   If the modeled horizon ends before the debt tenor, remaining principal is
+   repaid in the final year so equity cash flow is not overstated.
 
 An `example_inputs` helper returns a reasonable set of default inputs for
 testing and demonstration.
@@ -79,21 +98,21 @@ Defines dataclasses (`StaffLevel` and `ConsultingInputs`) and a
    utilization and realization.
 2. Allocates revenue between retainer and project work.
 3. Sums salaries and overhead expenses to derive EBITDA.
-4. Applies corporate tax and calculates net income.
-5. Constructs a simple cash‑flow series for IRR calculation.
+4. Applies interest and corporate tax and calculates net income.
+5. Constructs a simple cash-flow series for IRR calculation, including
+   repayment of any outstanding debt in the final year.
 
 An `example_inputs` helper produces sample data for quick testing.
 
 ## Usage
 
-These schemas and models are designed to be integrated into the web app
-built by the Lindy app builder.  When adding a new project within the app,
-the corresponding schema should be presented via a wizard‑style form.  The
-submitted inputs can then be passed into the Python model to compute
-cash flows, IRR and other key metrics on the backend.  Outputs can be
-displayed in dashboards, exported to Excel or PDF, and used to power AI
-commentary and roast features.
+These schemas and models are designed to be integrated into the web app.
+When adding a new project within the app, the corresponding schema should be
+presented via a wizard-style form. The submitted inputs can then be passed
+into the Python model to compute cash flows, IRR and other key metrics on the
+backend. Outputs can be displayed in dashboards, exported to Excel or PDF,
+and used to power AI commentary and roast features.
 
 Please note that these models are simplified and meant for demonstration
-purposes.  Users should review and customize assumptions to match their
+purposes. Users should review and customize assumptions to match their
 specific project or firm.

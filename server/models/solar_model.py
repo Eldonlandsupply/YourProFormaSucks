@@ -14,9 +14,9 @@ IRR and other KPIs.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
-from typing import Dict, List, Any
-import numpy as np
+from typing import Any
 
 
 @dataclass
@@ -46,7 +46,28 @@ class SolarInputs:
     contingency_percent: float
 
 
-def calculate_cashflows(inputs: SolarInputs, years: int = 30) -> Dict[str, Any]:
+def _finite_irr(cashflows: list[float]) -> float | None:
+    """Return a finite IRR or None when the series cannot support one."""
+    try:
+        import numpy_financial as npf
+
+        irr_val = float(npf.irr(cashflows))
+    except (ArithmeticError, TypeError, ValueError, ImportError):
+        return None
+    return irr_val if math.isfinite(irr_val) else None
+
+
+def _require_fraction(name: str, value: float) -> None:
+    if not math.isfinite(value) or not 0 <= value <= 1:
+        raise ValueError(f"{name} must be between 0 and 1")
+
+
+def _require_non_negative(name: str, value: float) -> None:
+    if not math.isfinite(value) or value < 0:
+        raise ValueError(f"{name} must be a finite non-negative number")
+
+
+def calculate_cashflows(inputs: SolarInputs, years: int = 30) -> dict[str, Any]:
     """Calculate annual cash flows for a solar project.
 
     Args:
@@ -59,12 +80,34 @@ def calculate_cashflows(inputs: SolarInputs, years: int = 30) -> Dict[str, Any]:
     if years < 1:
         raise ValueError("years must be positive")
     for name in (
-        "capacity_factor", "degradation", "merchant_percentage", "debt_fraction",
-        "debt_interest_rate", "tax_rate", "itc_percent", "contingency_percent",
+        "capacity_factor",
+        "degradation",
+        "merchant_percentage",
+        "debt_fraction",
+        "debt_interest_rate",
+        "tax_rate",
+        "itc_percent",
+        "contingency_percent",
     ):
-        value = getattr(inputs, name)
-        if not 0 <= value <= 1:
-            raise ValueError(f"{name} must be between 0 and 1")
+        _require_fraction(name, getattr(inputs, name))
+    for name in (
+        "ac_mw",
+        "dc_mw",
+        "fixed_om_per_kw",
+        "insurance_per_kw",
+        "ppa_price",
+        "merchant_price",
+        "module_cost_per_kw",
+        "inverter_cost_per_kw",
+        "bos_cost_per_kw",
+        "interconnect_cost",
+        "land_cost",
+        "development_cost",
+        "equity_return_target",
+    ):
+        _require_non_negative(name, getattr(inputs, name))
+    if not math.isfinite(inputs.ppa_escalator):
+        raise ValueError("ppa_escalator must be a finite number")
     if inputs.debt_fraction > 0 and inputs.debt_tenor_years < 1:
         raise ValueError("debt_tenor_years must be positive when debt is used")
 
@@ -80,7 +123,7 @@ def calculate_cashflows(inputs: SolarInputs, years: int = 30) -> Dict[str, Any]:
     # Revenue
     annual_revenue = []
     ppa_price = inputs.ppa_price
-    for year, energy in enumerate(annual_production_mwh):
+    for energy in annual_production_mwh:
         ppa_energy = energy * (1 - inputs.merchant_percentage)
         merchant_energy = energy * inputs.merchant_percentage
         revenue = (ppa_energy * ppa_price) + (merchant_energy * inputs.merchant_price)
@@ -92,8 +135,15 @@ def calculate_cashflows(inputs: SolarInputs, years: int = 30) -> Dict[str, Any]:
     opex = [annual_om_cost for _ in range(years)]
 
     # CapEx
-    base_capex_per_kw = inputs.module_cost_per_kw + inputs.inverter_cost_per_kw + inputs.bos_cost_per_kw
-    total_capex = (inputs.dc_mw * 1_000 * base_capex_per_kw) + inputs.interconnect_cost + inputs.land_cost + inputs.development_cost
+    base_capex_per_kw = (
+        inputs.module_cost_per_kw + inputs.inverter_cost_per_kw + inputs.bos_cost_per_kw
+    )
+    total_capex = (
+        (inputs.dc_mw * 1_000 * base_capex_per_kw)
+        + inputs.interconnect_cost
+        + inputs.land_cost
+        + inputs.development_cost
+    )
     total_capex *= 1 + inputs.contingency_percent
     # Apply ITC (reduce capex by ITC percent of eligible basis)
     itc_value = total_capex * inputs.itc_percent
@@ -115,7 +165,7 @@ def calculate_cashflows(inputs: SolarInputs, years: int = 30) -> Dict[str, Any]:
         annual_debt_payment = 0.0
 
     # Cashflows: year 0 negative equity investment followed by yearly equity cashflows
-    cashflows: List[float] = [-equity_amount]
+    cashflows: list[float] = [-equity_amount]
     debt_balance = debt_amount
     for year in range(years):
         # Revenue minus O&M
@@ -125,31 +175,30 @@ def calculate_cashflows(inputs: SolarInputs, years: int = 30) -> Dict[str, Any]:
         # Interest expense on outstanding debt
         interest = debt_balance * inputs.debt_interest_rate
         # Principal payment if within tenor.
-        principal = min(
-            debt_balance,
-            max(0.0, annual_debt_payment - interest),
-        ) if year < inputs.debt_tenor_years else 0.0
-        # Adjust debt balance
-        debt_balance = max(0., debt_balance - principal)
+        principal = (
+            min(
+                debt_balance,
+                max(0.0, annual_debt_payment - interest),
+            )
+            if year < inputs.debt_tenor_years
+            else 0.0
+        )
+        debt_balance = max(0.0, debt_balance - principal)
+        # If the modeled horizon ends before the loan tenor, repay remaining
+        # principal so equity cash flow is not overstated.
+        balloon = debt_balance if year == years - 1 else 0.0
+        debt_balance = max(0.0, debt_balance - balloon)
         taxable_income = max(0.0, ebitda - depreciation - interest)
         tax = taxable_income * inputs.tax_rate
-        cashflow_to_equity = ebitda - tax - interest - principal
+        cashflow_to_equity = ebitda - tax - interest - principal - balloon
         cashflows.append(cashflow_to_equity)
-
-    # Calculate equity IRR using numpy_financial (np.irr was removed in NumPy >= 1.20)
-    try:
-        import numpy_financial as npf
-        irr_val = float(npf.irr(cashflows))
-        irr = irr_val if irr_val == irr_val else None  # filter NaN
-    except Exception:
-        irr = None
 
     return {
         "cashflows": cashflows,
-        "irr": irr,
+        "irr": _finite_irr(cashflows),
         "capex": net_capex,
         "debt_amount": debt_amount,
-        "equity_amount": equity_amount
+        "equity_amount": equity_amount,
     }
 
 
@@ -178,5 +227,5 @@ def example_inputs() -> SolarInputs:
         interconnect_cost=5_000_000,
         land_cost=1_500_000,
         development_cost=3_000_000,
-        contingency_percent=0.08
+        contingency_percent=0.08,
     )

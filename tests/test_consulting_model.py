@@ -10,9 +10,10 @@ Covers:
   - Smoke test with example_inputs()
 """
 import pytest
+
 from server.models.consulting_model import (
-    StaffLevel,
     ConsultingInputs,
+    StaffLevel,
     calculate_income_statement,
     example_inputs,
 )
@@ -147,7 +148,7 @@ class TestCashflows:
 
     def test_irr_is_float_not_none(self):
         """IRR should be a float — not None.
-        
+
         If this test fails it almost certainly means np.irr / numpy_financial
         is broken in the current environment.
         """
@@ -176,3 +177,34 @@ def test_example_inputs_runs_and_produces_valid_result():
     assert "net_income" in result
     assert "cashflows" in result
     assert len(result["cashflows"]) == 6  # default years=5
+
+
+def test_non_positive_horizon_is_rejected():
+    with pytest.raises(ValueError, match="years"):
+        calculate_income_statement(example_inputs(), years=0)
+
+
+def test_revenue_mix_must_sum_to_one():
+    inputs = example_inputs()
+    inputs.retainer_fraction = 0.7
+    inputs.project_fraction = 0.7
+    with pytest.raises(ValueError, match="sum to 1"):
+        calculate_income_statement(inputs)
+
+
+def test_zero_equity_investment_returns_no_irr():
+    inputs = example_inputs()
+    inputs.financing["equity_investment"] = 0.0
+    result = calculate_income_statement(inputs)
+    assert result["irr"] is None
+
+
+def test_debt_interest_reduces_net_income():
+    no_debt = example_inputs()
+    with_debt = example_inputs()
+    with_debt.financing["debt_amount"] = 100_000.0
+    with_debt.financing["debt_interest_rate"] = 0.10
+    baseline = calculate_income_statement(no_debt)
+    levered = calculate_income_statement(with_debt)
+    assert levered["net_income"] < baseline["net_income"]
+    assert levered["cashflows"][-1] == pytest.approx(levered["net_income"] - 100_000.0)

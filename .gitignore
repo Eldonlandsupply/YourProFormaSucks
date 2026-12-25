@@ -1,9 +1,17 @@
-# Ignore the SQLite database and other generated files
+# Ignore local secrets, SQLite databases, and generated files
+.env
+.env.*
+!.env.example
 app.db
+*.db
 __pycache__/
 *.pyc
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 env/
 venv/
+.venv/
 *.egg-info
 dist/
 build/
