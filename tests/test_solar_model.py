@@ -10,7 +10,9 @@ Covers:
   - Smoke test with example_inputs()
 """
 import math
+
 import pytest
+
 from server.models.solar_model import SolarInputs, calculate_cashflows, example_inputs
 
 
@@ -136,12 +138,38 @@ class TestOperatingCostsAndDebt:
             ),
             years=1,
         )
-        expected_principal = levered["debt_amount"] / 5
-        assert unlevered["cashflows"][1] - levered["cashflows"][1] == pytest.approx(expected_principal)
+        # A one-year horizon ends before the five-year tenor, so remaining
+        # principal is repaid as a balloon in the final modeled year.
+        expected_debt_service = levered["debt_amount"]
+        assert unlevered["cashflows"][1] - levered["cashflows"][1] == pytest.approx(
+            expected_debt_service
+        )
 
     def test_invalid_fraction_is_rejected(self):
         with pytest.raises(ValueError, match="debt_fraction"):
             calculate_cashflows(_make_solar(debt_fraction=1.2), years=5)
+
+    def test_non_positive_horizon_is_rejected(self):
+        with pytest.raises(ValueError, match="years"):
+            calculate_cashflows(_make_solar(), years=0)
+
+    def test_remaining_debt_is_repaid_when_horizon_ends_before_tenor(self):
+        inputs = _make_solar(
+            debt_fraction=0.5,
+            debt_interest_rate=0.0,
+            debt_tenor_years=5,
+            tax_rate=0.0,
+            capacity_factor=0.0,
+            fixed_om_per_kw=0.0,
+            insurance_per_kw=0.0,
+        )
+        result = calculate_cashflows(inputs, years=2)
+        annual_principal = result["debt_amount"] / 5
+        remaining_after_two_payments = result["debt_amount"] - (2 * annual_principal)
+        # Year 2 cash flow includes the scheduled principal plus the balloon.
+        assert result["cashflows"][2] == pytest.approx(
+            -(annual_principal + remaining_after_two_payments)
+        )
 
 
 # ── IRR ───────────────────────────────────────────────────────────────────────
@@ -149,7 +177,7 @@ class TestOperatingCostsAndDebt:
 class TestIrr:
     def test_irr_is_float_not_none_with_example_inputs(self):
         """IRR must be a float — not None.
-        
+
         Failure here means np.irr / numpy_financial is broken.
         """
         result = calculate_cashflows(example_inputs(), years=30)

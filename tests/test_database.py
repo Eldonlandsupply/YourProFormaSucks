@@ -6,8 +6,8 @@ keeping tests isolated and leaving no artifacts behind.
 """
 import sqlite3
 
-import pytest
 import pandas as pd
+import pytest
 
 
 @pytest.fixture(autouse=True)

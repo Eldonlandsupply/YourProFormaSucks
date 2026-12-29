@@ -204,6 +204,8 @@ def _migrate_legacy_passwords(connection: sqlite3.Connection) -> int:
 
 
 def create_user(username: str, password: str) -> bool:
+    if not isinstance(username, str) or not username or len(username) > 100:
+        raise ValueError("username must be between 1 and 100 characters")
     password_hash = _hash_password(password)
     try:
         with get_connection() as connection:
@@ -277,6 +279,10 @@ def load_model(model_id: str, username: str) -> Optional[pd.DataFrame]:
 
 
 def save_partner_request(name: str, email: str, message: str) -> None:
+    if not all(isinstance(value, str) for value in (name, email, message)):
+        raise ValueError("partner request fields must be text")
+    if not (1 <= len(name) <= 200 and 3 <= len(email) <= 254 and 1 <= len(message) <= 5000):
+        raise ValueError("partner request fields exceed allowed length")
     with get_connection() as connection:
         connection.execute(
             "INSERT INTO partner_requests (name, email, message) VALUES (?, ?, ?)",

@@ -1,8 +1,8 @@
 # Deployment Instructions for YourProformaSucks
 
 These instructions outline how to run the MVP contained in this
-repository.  They assume you have Python 3.9+ installed along with
-pip.  The application is built with FastAPI and uses SQLite for
+repository. They assume you have Python 3.11+ installed along with
+pip. The application is built with FastAPI and uses SQLite for
 persistence.
 
 ## 1. Installation
@@ -12,7 +12,7 @@ Install the required dependencies into a virtual environment:
 ```bash
 python3 -m venv venv
 source venv/bin/activate
-pip install fastapi uvicorn pandas xlsxwriter PyMuPDF
+pip install -r requirements.txt
 ```
 
 ## 2. Running the server
@@ -20,22 +20,25 @@ pip install fastapi uvicorn pandas xlsxwriter PyMuPDF
 From the root of the project run:
 
 ```bash
-uvicorn your_proforma_sucks.app:app --host 0.0.0.0 --port 8000
+uvicorn app:app --host 0.0.0.0 --port 8000
 ```
 
-The server will start and expose endpoints for generating pro formas,
-exporting them, authenticating users and requesting an AI‑powered
+The server will start and expose endpoints for generating pro formas,
+exporting them, authenticating users and requesting an AI-powered
 "roast" of a summary.
 
 ## 3. Configuring the AI agent
 
 To enable the `/roast` endpoint to call Google's Gemini API you must
 set the `GEMINI_API_KEY` environment variable before starting
-Uvicorn.  Without this key the endpoint will return a mock response.
+Uvicorn. Without this key the endpoint will return a mock response.
 
 ```
 export GEMINI_API_KEY=your-api-key
 ```
+
+Copy `.env.example` to `.env` for the full list of documented variables.
+Do not commit a real `.env` file.
 
 ## 4. Environment variables for Stripe
 
