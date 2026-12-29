@@ -8,8 +8,11 @@ template definitions and financial models for **utility-scale solar** and
 
 ## Run the application
 
+This project requires Python 3.13 or newer. NumPy 2.5.5 and
+numpy-financial 1.1.0 do not install on older interpreters.
+
 ```bash
-python3 -m venv venv
+python3.13 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 uvicorn app:app --host 0.0.0.0 --port 8000
@@ -21,6 +24,8 @@ that key, `/roast` returns a canned mock critique.
 ## Tests and local checks
 
 ```bash
+python3.13 -m venv venv
+source venv/bin/activate
 pip install -r requirements.txt -r requirements-dev.txt
 ruff check .
 python -m compileall -q .
