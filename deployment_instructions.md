@@ -1,7 +1,7 @@
 # Deployment Instructions for YourProformaSucks
 
 These instructions outline how to run the MVP contained in this
-repository. They assume you have Python 3.11+ installed along with
+repository. They assume you have Python 3.13+ installed along with
 pip. The application is built with FastAPI and uses SQLite for
 persistence.
 
@@ -10,7 +10,7 @@ persistence.
 Install the required dependencies into a virtual environment:
 
 ```bash
-python3 -m venv venv
+python3.13 -m venv venv
 source venv/bin/activate
 pip install -r requirements.txt
 ```
