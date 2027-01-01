@@ -32,6 +32,9 @@ import io
 import math
 import os
 import re
+import threading
+import time
+from collections import defaultdict, deque
 from contextlib import asynccontextmanager
 
 import pandas as pd
@@ -83,7 +86,7 @@ class RoastRequest(BaseModel):
 class RegistrationRequest(BaseModel):
     """Request body for user registration."""
 
-    username: str = Field(min_length=1, max_length=100)
+    username: str = Field(min_length=1, max_length=100, pattern=r"^[A-Za-z0-9._-]+$")
     password: str = Field(min_length=8, max_length=256)
 
 
@@ -96,6 +99,57 @@ class LoginRequest(BaseModel):
 
 _BEARER_AUTHORIZATION = re.compile(r"(?i:bearer) ([A-Za-z0-9_-]{43})")
 _SAFE_MODEL_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
+
+
+def _looks_like_email(value: str) -> bool:
+    """Return True when value has a single @, a dotted domain, and no spaces."""
+    if value.count("@") != 1 or any(ch.isspace() for ch in value):
+        return False
+    local, domain = value.split("@", 1)
+    if not local or not domain or domain.startswith(".") or domain.endswith("."):
+        return False
+    return "." in domain
+
+
+_RATE_LIMITS = {
+    "/login": (10, 60.0),
+    "/register": (5, 60.0),
+    "/partner-request": (10, 60.0),
+    "/roast": (20, 60.0),
+}
+_RATE_MAX_KEYS = 10_000
+_rate_hits: dict[tuple[str, str], deque[float]] = defaultdict(deque)
+_rate_lock = threading.Lock()
+_CSP = (
+    "default-src 'self'; script-src 'none'; style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data:; object-src 'none'; base-uri 'none'; "
+    "frame-ancestors 'none'; form-action 'self'"
+)
+_DOCS_PATHS = ("/docs", "/redoc", "/openapi.json")
+
+
+def reset_rate_limits() -> None:
+    """Clear in-memory rate-limit counters. Used by tests."""
+    with _rate_lock:
+        _rate_hits.clear()
+
+
+def _evict_expired_rate_limits(now: float) -> None:
+    """Drop idle client buckets and keep the in-memory map bounded."""
+    stale: list[tuple[str, str]] = []
+    for key, hits in _rate_hits.items():
+        window = _RATE_LIMITS.get(key[1], (0, 60.0))[1]
+        while hits and now - hits[0] > window:
+            hits.popleft()
+        if not hits:
+            stale.append(key)
+    for key in stale:
+        del _rate_hits[key]
+    overflow = len(_rate_hits) - _RATE_MAX_KEYS
+    if overflow > 0:
+        oldest = sorted(_rate_hits, key=lambda item: _rate_hits[item][-1])[:overflow]
+        for key in oldest:
+            del _rate_hits[key]
 
 
 def require_user(
@@ -251,7 +305,36 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
         response.headers.setdefault("Cache-Control", "no-store")
+        response.headers.setdefault(
+            "Permissions-Policy", "camera=(), microphone=(), geolocation=()"
+        )
+        if not request.url.path.startswith(_DOCS_PATHS):
+            response.headers.setdefault("Content-Security-Policy", _CSP)
         return response
+
+
+class RateLimitMiddleware(BaseHTTPMiddleware):
+    """Apply a simple in-memory POST rate limit to abuse-prone endpoints."""
+
+    async def dispatch(self, request: Request, call_next) -> Response:
+        rule = _RATE_LIMITS.get(request.url.path)
+        if rule is not None and request.method == "POST":
+            limit, window = rule
+            client = request.client.host if request.client else "unknown"
+            key = (client, request.url.path)
+            now = time.monotonic()
+            with _rate_lock:
+                _evict_expired_rate_limits(now)
+                hits = _rate_hits[key]
+                while hits and now - hits[0] > window:
+                    hits.popleft()
+                if len(hits) >= limit:
+                    return JSONResponse(
+                        {"detail": "Rate limit exceeded"},
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    )
+                hits.append(now)
+        return await call_next(request)
 
 
 ###############################################################################
@@ -268,6 +351,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Your Proforma Sucks API", version="0.1.0", lifespan=lifespan)
+app.add_middleware(RateLimitMiddleware)
 app.add_middleware(SecurityHeadersMiddleware)
 
 
@@ -305,7 +389,7 @@ async def register(request: RegistrationRequest) -> JSONResponse:
     success = database.create_user(request.username, request.password)
     if not success:
         raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST, detail="User already exists"
+            status_code=status.HTTP_400_BAD_REQUEST, detail="Unable to register user"
         )
     return JSONResponse({"message": "User registered successfully"})
 
@@ -426,5 +510,10 @@ async def partner_request(
     message: str = Query(min_length=1, max_length=5000),
 ) -> JSONResponse:
     """Store an accelerator/agency/VC inquiry in the database."""
+    if not _looks_like_email(email):
+        raise HTTPException(
+            status_code=422,
+            detail="A valid email address is required",
+        )
     database.save_partner_request(name, email, message)
     return JSONResponse({"message": "Partner request submitted"})

@@ -244,3 +244,60 @@ def test_registration_accepts_credentials_at_policy_boundaries(
         response = client.post("/register", json=credentials)
 
     assert response.status_code == 200
+
+
+@pytest.mark.parametrize("username", ["bad user", "bad@user", "bad/user"])
+def test_registration_rejects_unsafe_username_characters(
+    monkeypatch, tmp_path, username
+):
+    monkeypatch.setattr(database, "DB_PATH", tmp_path / "app.db")
+
+    with TestClient(application.app) as client:
+        response = client.post(
+            "/register",
+            json={"username": username, "password": "password123"},
+        )
+
+    assert response.status_code == 422
+
+
+def test_duplicate_registration_does_not_confirm_account_existence(
+    monkeypatch, tmp_path
+):
+    monkeypatch.setattr(database, "DB_PATH", tmp_path / "app.db")
+    credentials = {"username": "taken-user", "password": "password123"}
+
+    with TestClient(application.app) as client:
+        assert client.post("/register", json=credentials).status_code == 200
+        duplicate = client.post("/register", json=credentials)
+
+    assert duplicate.status_code == 400
+    assert duplicate.json()["detail"] == "Unable to register user"
+    assert "exists" not in duplicate.json()["detail"].lower()
+
+
+def test_login_rate_limit_returns_429(monkeypatch, tmp_path):
+    monkeypatch.setattr(database, "DB_PATH", tmp_path / "app.db")
+
+    with TestClient(application.app) as client:
+        statuses = [
+            client.post(
+                "/login",
+                json={"username": "nobody", "password": "wrong-password"},
+            ).status_code
+            for _ in range(11)
+        ]
+
+    assert statuses[:10] == [401] * 10
+    assert statuses[10] == 429
+
+
+def test_rate_limit_evicts_expired_client_buckets():
+    import time
+
+    import app as application
+
+    application.reset_rate_limits()
+    application._rate_hits[("203.0.113.10", "/login")].append(time.monotonic() - 120)
+    application._evict_expired_rate_limits(time.monotonic())
+    assert ("203.0.113.10", "/login") not in application._rate_hits
