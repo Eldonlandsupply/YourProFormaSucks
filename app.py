@@ -109,12 +109,15 @@ def _looks_like_email(value: str) -> bool:
     if not local or not domain or domain.startswith(".") or domain.endswith("."):
         return False
     return "." in domain
+
+
 _RATE_LIMITS = {
     "/login": (10, 60.0),
     "/register": (5, 60.0),
     "/partner-request": (10, 60.0),
     "/roast": (20, 60.0),
 }
+_RATE_MAX_KEYS = 10_000
 _rate_hits: dict[tuple[str, str], deque[float]] = defaultdict(deque)
 _rate_lock = threading.Lock()
 _CSP = (
@@ -129,6 +132,24 @@ def reset_rate_limits() -> None:
     """Clear in-memory rate-limit counters. Used by tests."""
     with _rate_lock:
         _rate_hits.clear()
+
+
+def _evict_expired_rate_limits(now: float) -> None:
+    """Drop idle client buckets and keep the in-memory map bounded."""
+    stale: list[tuple[str, str]] = []
+    for key, hits in _rate_hits.items():
+        window = _RATE_LIMITS.get(key[1], (0, 60.0))[1]
+        while hits and now - hits[0] > window:
+            hits.popleft()
+        if not hits:
+            stale.append(key)
+    for key in stale:
+        del _rate_hits[key]
+    overflow = len(_rate_hits) - _RATE_MAX_KEYS
+    if overflow > 0:
+        oldest = sorted(_rate_hits, key=lambda item: _rate_hits[item][-1])[:overflow]
+        for key in oldest:
+            del _rate_hits[key]
 
 
 def require_user(
@@ -303,6 +324,7 @@ class RateLimitMiddleware(BaseHTTPMiddleware):
             key = (client, request.url.path)
             now = time.monotonic()
             with _rate_lock:
+                _evict_expired_rate_limits(now)
                 hits = _rate_hits[key]
                 while hits and now - hits[0] > window:
                     hits.popleft()

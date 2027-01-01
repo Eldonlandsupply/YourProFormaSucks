@@ -290,3 +290,14 @@ def test_login_rate_limit_returns_429(monkeypatch, tmp_path):
 
     assert statuses[:10] == [401] * 10
     assert statuses[10] == 429
+
+
+def test_rate_limit_evicts_expired_client_buckets():
+    import time
+
+    import app as application
+
+    application.reset_rate_limits()
+    application._rate_hits[("203.0.113.10", "/login")].append(time.monotonic() - 120)
+    application._evict_expired_rate_limits(time.monotonic())
+    assert ("203.0.113.10", "/login") not in application._rate_hits
