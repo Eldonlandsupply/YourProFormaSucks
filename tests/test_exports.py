@@ -85,3 +85,13 @@ def test_partner_request_rejects_invalid_email(monkeypatch, tmp_path):
             params={"name": "Acme VC", "email": "not-an-email", "message": "Hello"},
         )
     assert response.status_code == 422
+
+
+def test_partner_request_accepts_simple_email(monkeypatch, tmp_path):
+    monkeypatch.setattr(database, "DB_PATH", tmp_path / "app.db")
+    with TestClient(application.app) as client:
+        response = client.post(
+            "/partner-request",
+            params={"name": "Acme VC", "email": "partner@example.com", "message": "Hello"},
+        )
+    assert response.status_code == 200

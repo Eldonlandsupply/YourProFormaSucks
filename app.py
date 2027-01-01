@@ -99,7 +99,16 @@ class LoginRequest(BaseModel):
 
 _BEARER_AUTHORIZATION = re.compile(r"(?i:bearer) ([A-Za-z0-9_-]{43})")
 _SAFE_MODEL_ID = re.compile(r"^[A-Za-z0-9_-]{1,64}$")
-_EMAIL = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def _looks_like_email(value: str) -> bool:
+    """Return True when value has a single @, a dotted domain, and no spaces."""
+    if value.count("@") != 1 or any(ch.isspace() for ch in value):
+        return False
+    local, domain = value.split("@", 1)
+    if not local or not domain or domain.startswith(".") or domain.endswith("."):
+        return False
+    return "." in domain
 _RATE_LIMITS = {
     "/login": (10, 60.0),
     "/register": (5, 60.0),
@@ -479,7 +488,7 @@ async def partner_request(
     message: str = Query(min_length=1, max_length=5000),
 ) -> JSONResponse:
     """Store an accelerator/agency/VC inquiry in the database."""
-    if _EMAIL.fullmatch(email) is None:
+    if not _looks_like_email(email):
         raise HTTPException(
             status_code=422,
             detail="A valid email address is required",
